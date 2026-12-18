@@ -26,6 +26,7 @@
     <path fill="none" stroke="#122e28" stroke-width="1.7" d="M7 25l23 25M15 18l21 23M5 36l16 18M25 18l10 11M33 25L10 50M25 18L4 41M35 36L19 54M15 18L5 29"/>
   </symbol>
   <symbol id="menuIcon" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+  <symbol id="chartIcon" viewBox="0 0 24 24"><path d="M3 3v18h18M6 15l5-6 4 3 6-8"/></symbol>
   <symbol id="undoIcon" viewBox="0 0 24 24"><path d="M9 4 3 10l6 6M4 10h10a6 6 0 0 1 6 6v3"/></symbol>
   <symbol id="hintIcon" viewBox="0 0 24 24"><path d="M9 17c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9ZM10 21h4"/></symbol>
   <symbol id="cloud" viewBox="0 0 24 24"><path d="M6 18a5 5 0 0 1-.7-10A7 7 0 0 1 19 9a4.5 4.5 0 0 1 0 9M9 15l3 3 5-6"/></symbol>
@@ -42,7 +43,7 @@
   <header id="bar">
     <div class="brand"><svg aria-hidden="true"><use href="#fruit"/></svg>Pineapple</div>
     <button id="offline" type="button"></button>
-    <div id="score"></div>
+    <button id="score" type="button" aria-label="View stats and rating" title="View stats and rating"></button>
     <button id="menu" aria-label="Game menu" type="button"><svg class="icon"><use href="#menuIcon"/></svg></button>
   </header>
   <main id="table">
@@ -62,6 +63,7 @@
 <dialog id="sheet" aria-label="Game menu"></dialog>
 
 <script src="engine.js"></script>
+<script src="stats.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

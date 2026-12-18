@@ -10,5 +10,6 @@ const html = read('index.html')
   .replace('</head>', () => '<style>\n' + read('style.css') + '\n</style>\n</head>')
   .replace('<script src="engine.js"></script>', () =>
     '<script type="text/plain" id="inlineWorker">' + worker + '</script>\n<script>' + engine + '</script>')
+  .replace('<script src="stats.js"></script>', () => '<script>' + read('stats.js') + '</script>')
   .replace('<script src="app.js"></script>', () => '<script>' + read('app.js') + '</script>');
 fs.writeFileSync(process.argv[2] || 'Pineapple.html', html);

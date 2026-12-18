@@ -252,3 +252,76 @@ input[type=checkbox]:checked::before { transform: translateX(18px); background: 
   #sheet { margin: auto auto 0; }
   .panel { padding-bottom: calc(16px + env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; }
 }
+
+/* Direct card movement with a finger, pencil or mouse. */
+button.card:enabled { touch-action: none; -webkit-touch-callout: none; cursor: grab; }
+button.card * { pointer-events: none; }
+.card.dragSource { opacity: .24; }
+.card.floating {
+  position: fixed; z-index: 20; pointer-events: none; transform: translate(-50%, -78%) rotate(-4deg);
+  box-shadow: 0 0 0 2px var(--gold), 0 10px 24px #0007;
+}
+.row.dropTarget .slot, #tray.dropTarget .ghost {
+  background: #ffda7c35; border: 2px solid var(--gold);
+}
+.dropTarget .label { color: var(--gold); }
+
+/* Mode history */
+#score { min-height: 38px; }
+#score .icon { color: var(--mint); }
+.statsLink {
+  width: 100%; gap: 10px; height: 50px; border-top: 1px solid var(--line); font-weight: 600; color: var(--gold);
+}
+.statsLink .icon:last-child { margin-left: auto; transform: rotate(-90deg); }
+.stats .seg button { padding: 11px 0; }
+.stats .trend, .period, .switch { display: flex; align-items: center; }
+.stats .trend { justify-content: space-between; margin: 15px 0 12px; }
+#trendValue { display: flex; align-items: baseline; gap: .5em; font-weight: 600; }
+#trendValue b { font-size: 32px; letter-spacing: -.03em; }
+.stats .switch { border-radius: 10px; padding: 3px; background: #052922; }
+.switch button, .period button { min-height: 36px; border-radius: 8px; padding: 0 12px; font-size: 14px; color: var(--muted); font-weight: 600; }
+.switch [aria-pressed=true], .period [aria-pressed=true] { color: var(--ink); background: #ffffff19; }
+.period { gap: 4px; }
+.period label { margin-right: auto; gap: 6px; color: var(--muted); font-weight: 500; border: none; padding: 0; }
+.period input {
+  font: inherit; font-size: 16px; width: 65px; height: 38px; text-align: center; color: var(--ink);
+  background: #052922; border: 1px solid #ffffff3d; border-radius: 8px; appearance: textfield;
+}
+.period input::-webkit-inner-spin-button { appearance: none; }
+.period button { min-width: 39px; padding: 0 9px; }
+.graph { margin: 12px 0 20px; }
+.plot { position: relative; }
+.plot svg { width: 100%; display: block; font-size: 12px; fill: var(--muted); }
+.plot input {
+  position: absolute; inset: 0 2.25% 0 12.25%; width: 85.5%; height: 100%; opacity: 0;
+  touch-action: pan-y; margin: 0; cursor: crosshair;
+}
+.plot:focus-within { outline: 1px solid var(--mint); border-radius: 5px; }
+.graph output { display: block; text-align: center; margin-top: 8px; font-size: 14px; color: var(--gold); }
+.metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px 5px; margin: 0; }
+.metrics dt { color: var(--muted); font-size: 13px; }
+.metrics dd { font-size: 17px; font-weight: 600; margin: 3px 0 0; }
+.empty { padding: 34px 14px; margin: 18px 0; background: #05292266; text-align: center; border-radius: 12px; }
+.empty p { margin: 8px 0 0; font-size: 14px; color: var(--muted); }
+#lifetime { color: var(--muted); margin: 16px 0; font-size: 14px; }
+@media (max-width: 689px) {
+  #score { position: relative; padding-left: 25px; }
+  #score .icon { position: absolute; left: 0; width: 19px; height: 19px; }
+}
+@media (max-width: 400px) {
+  #offline.ready span { display: none; }
+  .switch button { padding: 0 8px; font-size: 13px; }
+  #trendValue b { font-size: 26px; }
+  #trendValue { gap: 5px; font-size: 14px; }
+  .period label { font-size: 13px; }
+  .period input { width: 52px; }
+  .period button { padding: 0 5px; min-width: 34px; }
+  .metrics dt { font-size: 12px; }
+  .metrics dd { font-size: 15px; }
+}
+@media (max-width: 355px) {
+  #score { padding-left: 0; }
+  #score .icon { display: none; }
+  #trendValue { display: block; }
+  #trendValue span { display: block; }
+}

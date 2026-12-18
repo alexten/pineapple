@@ -58,13 +58,95 @@ async function play(page, mode) {
   await click('#close');
   const end = await snapshot();
   assert.equal(end.stats[mode].h, 1);
+  assert.equal(end.stats[mode].history.length, 1);
+  assert.equal(end.stats[mode].rating, 1000 + 12 * Math.sign(end.st.result.total));
   assert.equal(end.stats[mode].p, end.st.result.total);
   assert.equal(end.st.players[0].discards.length, 4);
   await page.reload();
   assert.deepEqual((await snapshot()).stats, end.stats);
+  await page.tap('#score');
+  assert.equal(await page.locator('.plot input').getAttribute('max'), '1');
+  await page.tap('[data-metric="Points"]');
+  assert.equal(await page.locator('#trendValue b').textContent(), String(end.st.result.total));
+  await page.tap('[data-mode="' + end.nextLevel + '"]');
+  assert(await page.locator('.empty').isVisible());
+  await page.tap('#close');
+  assert.equal((await snapshot()).level, mode);
   await click('#act');
   assert.equal((await snapshot()).level, end.nextLevel);
   console.log(mode, 'passed');
+}
+
+async function gestures(page, touch) {
+  const session = touch && await page.context().newCDPSession(page);
+  async function drag(from, to, cancel = false) {
+    const center = async selector => {
+      const r = await page.locator(selector).first().boundingBox();
+      return {x: r.x + r.width / 2, y: r.y + r.height / 2};
+    };
+    const a = await center(from), b = await center(to);
+    if (touch) {
+      const send = (type, point) => session.send('Input.dispatchTouchEvent', {type, touchPoints: point ? [point] : []});
+      await send('touchStart', a);
+      for (let i = 1; i <= 6; i++) await send('touchMove', {x:a.x+(b.x-a.x)*i/6, y:a.y+(b.y-a.y)*i/6});
+      await send(cancel ? 'touchCancel' : 'touchEnd');
+    } else {
+      await page.mouse.move(a.x, a.y);
+      await page.mouse.down();
+      await page.mouse.move(b.x, b.y, {steps: 6});
+      await page.mouse.up();
+    }
+    await page.waitForTimeout(80);
+    assert.equal(await page.locator('.floating,.dragSource,.dropTarget').count(), 0);
+  }
+  for (const [width, height] of [[820,1180], [1180,820]]) {
+    await page.setViewportSize({width,height});
+    await page.waitForTimeout(200);
+    const card = '#hand .card:nth-child(2)', top = '#me .row:first-child .slot', mid = '#me .row:nth-child(2) .slot';
+    const id = await page.getAttribute(card, 'data-hand');
+    await drag(card, '#opp .slot');
+    if (touch) await drag(card, top, true);
+    assert.equal(await page.locator('.pend').count(), 0);
+    await drag(card, top);
+    assert.equal(await page.getAttribute('#me .row:first-child .pend', 'data-pend'), id);
+    await drag('.pend', mid);
+    assert.equal(await page.getAttribute('#me .row:nth-child(2) .pend', 'data-pend'), id);
+    await drag('.pend', '#hand .ghost');
+    assert.equal(await page.getAttribute('.sel', 'data-hand'), id);
+    await page.tap(mid);
+    assert.equal(await page.locator('.pend').count(), 1);
+    await page.tap('.pend');
+    assert.equal(await page.locator('.pend').count(), 0);
+  }
+  if (session) await session.detach();
+  console.log(touch ? 'Touch drags passed' : 'Mouse drags passed');
+}
+
+async function trends(page) {
+  await page.evaluate(() => {
+    const saved = JSON.parse(localStorage.getItem('pineapple.v1'));
+    for (let i = 0; i < 75; i++) PokerStats.record(saved.stats.normal, i % 2 ? -1 : 3, false, false);
+    localStorage.setItem('pineapple.v1', JSON.stringify(saved));
+  });
+  await page.reload();
+  await page.tap('#menu');
+  await page.tap('#viewStats');
+  await page.tap('[data-range="10"]');
+  assert.equal(await page.locator('.plot input').getAttribute('max'), '10');
+  await page.fill('#range', '37');
+  await page.press('#range', 'Enter');
+  assert.equal(await page.locator('.plot input').getAttribute('max'), '37');
+  await page.tap('[data-metric="Points"]');
+  assert.equal(await page.locator('#trendValue b').textContent(), '77');
+  await page.focus('.plot input');
+  await page.keyboard.press('ArrowLeft');
+  assert.match(await page.locator('output').textContent(), /Hand 74/);
+  await page.tap('#close');
+  await page.reload();
+  await page.tap('#score');
+  assert.equal(await page.inputValue('#range'), '37');
+  await page.tap('#close');
+  console.log('Mode history, custom chart window and inspection passed');
 }
 
 async function checkFoul(page) {
@@ -132,6 +214,10 @@ async function run() {
     await page.goto(url + '?offline=1');
     await page.waitForSelector('#offline.ready');
     assert(await page.evaluate(() => caches.has('other-app')));
+    await gestures(page, false);
+    if (browser.browserType() === chromium) await gestures(page, true);
+    await trends(page);
+    await page.setViewportSize({width: 390, height: 800});
     for (const level of ['easy', 'normal', 'hard']) {
       await page.evaluate(() => localStorage.clear());
       await page.goto(url + 'index.html?mode=' + level);

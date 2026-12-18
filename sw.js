@@ -1,9 +1,9 @@
 // A complete release is installed together. Bump VERSION with any game change.
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const PREFIX = 'pineapple:' + self.registration.scope + ':';
 const CACHE = PREFIX + VERSION;
 const assets = [
-  'index.html', 'style.css', 'app.js', 'engine.js', 'worker.js', 'manifest.webmanifest',
+  'index.html', 'style.css', 'app.js', 'engine.js', 'stats.js', 'worker.js', 'manifest.webmanifest',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'
 ].map(path => new URL(path, self.registration.scope).href);
 

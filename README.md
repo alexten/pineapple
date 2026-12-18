@@ -12,11 +12,17 @@ The deck, unfinished moves, settings and scores are stored on the device. Cleari
 
 ## Playing
 
-- Tap a row to place the selected card. Tap another card in your hand to select it first. Tap a highlighted placement to take it back.
+- Drag a card to a row or tap a row to place the selected card. Move a highlighted card between rows or drag it back to your hand. Tap controls also work.
 - On a fresh deal, **Hint** previews a move using the Hard engine and only information available to you. Undo removes the entire suggestion. Nothing is final until you confirm.
 - After the first five cards, place two of each three-card draw. The game shows the remaining discard and flags fouls between completed rows.
 - Open the menu for the rules, four-color suits, faster turns and separate scores for Easy, Normal and Hard. After a player commits, changing difficulty applies to the next hand.
 - **Score breakdown** compares each row, the scoop bonus and royalties.
+
+## Stats and ratings
+
+Tap the score or open **Stats & rating** from the menu. Pick Easy, Normal or Hard without changing the opponent. Choose Rating or cumulative Points, then enter 1–1,000 hands or use the 10, 50 and 100 presets. Slide across the chart to inspect individual results.
+
+Each mode starts at 1,000 against its own fixed 1,000-rated opponent. The Elo-style calculation uses a K-factor of 24. A win scores 1, a tie 0.5 and a loss 0. Each finished hand counts once, including hands played with hints. A rating measures progress within that mode. The game keeps the latest 1,000 results per mode and lifetime totals on this device. Earlier versions saved totals only.
 
 ## Local development
 
@@ -28,4 +34,5 @@ Generate a portable HTML file with `node tools/standalone.js`. It includes the e
 
 - `node tools/selfplay.js test` checks hand evaluation and scoring.
 - `node tools/endgame-test.js` compares Hard's final-draw decision with exhaustive scoring.
+- `node tools/stats-test.js` checks rating changes, existing totals and history retention.
 - `node tools/browser-test.js` runs offline and standalone tests with Playwright available on the Node module path. It defaults to Chromium. Set `CHANNEL=msedge` for Edge or `BROWSER=webkit` for WebKit.

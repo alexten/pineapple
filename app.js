@@ -1,7 +1,7 @@
 /* Pineapple poker: the game screen. Rules and the opponent live in engine.js. */
 (function () {
   'use strict';
-  var KEY = 'pineapple.v1', VERSION = '1.1.0';
+  var KEY = 'pineapple.v1', VERSION = '1.2.0';
   var RANKS = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A'];
   var LEVELS = ['easy', 'normal', 'hard'], LNAME = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
   var LDESC = {
@@ -89,9 +89,9 @@
     if (st.counted) return;
     st.counted = true;
     var k = S.stats[S.level];
-    k.h++; k.p += r.total;
-    if (r.foul[0]) k.f++;
-    if (r.nextFL[0] && !st.players[0].fl) k.fl++;
+    PokerStats.record(k, r.total, r.foul[0], r.nextFL[0] && !st.players[0].fl);
+    var statsPanel = $('sheet').querySelector('.stats');
+    if ($('sheet').open && statsPanel) statsPanel.dispatchEvent(new Event('record'));
     S.nextFL = r.nextFL;
   }
   function advance(draft) {
@@ -284,7 +284,7 @@
         var discard = pl.hand.find(function (c) { return !isPending(c); });
         msg = suggested ? 'Suggested move' : 'Ready to confirm';
         if (discard != null) msg = (suggested ? 'Hint · ' : '') + 'Discard ' + miniHTML(discard);
-      } else msg = 'Tap a row to place ' + miniHTML(sel);
+      } else msg = 'Drag or tap a row for ' + miniHTML(sel);
     }
     return '<b>' + title + '</b><span>' + msg + '</span>';
   }
@@ -325,10 +325,11 @@
     return fl;
   }
   function render() {
+    cancelDrag();
     var st = S.st, fl = layout(), k = S.stats[S.level];
     var me = preview(0), opp = preview(1);
     document.body.classList.toggle('four', !!S.four);
-    $('score').innerHTML = '<span>' + k.h + (k.h === 1 ? ' hand' : ' hands') + '</span>' +
+    $('score').innerHTML = icon('chartIcon') + '<span>' + k.h + (k.h === 1 ? ' hand' : ' hands') + '</span>' +
       '<b class="' + (k.p > 0 ? 'pos' : k.p < 0 ? 'neg' : '') + '">' + signed(k.p) + ' pts</b>';
     $('opp').innerHTML = boardHTML(1, opp);
     $('me').innerHTML = boardHTML(0, me);
@@ -361,11 +362,12 @@
       '<section><h3>Opponent</h3><div class="seg">' + seg + '</div>' +
       (S.nextLevel ? '<p class="gold">' + LNAME[level] + ' starts next hand.</p>' : '') +
       '<p class="note">' + LDESC[level] + '</p>' + stats + '</section>' +
+      '<button class="statsLink" id="viewStats">' + icon('chartIcon') + 'Stats &amp; rating' + icon('chevron') + '</button>' +
       '<label>Four-color deck<input type="checkbox" id="four"' + (S.four ? ' checked' : '') + '></label>' +
       '<label>Skip computer pause<input type="checkbox" id="fast"' + (S.fast ? ' checked' : '') + '></label>' +
       '<p class="note" id="offlineNote">' + offlineNote() + '</p>' +
       '<details class="rules"><summary>How to play &amp; scoring</summary>' +
-      '<p>Tap a card, then a row. Tap a highlighted card on the board to take it back. Hint suggests a full move from a fresh deal using only visible cards. Undo cancels the suggestion.</p>' +
+      '<p>Drag a card to a row or tap a card, then a row. Move highlighted cards between rows, tap to take them back or drag them back to your hand. Hint suggests a full move from a fresh deal using only visible cards. Undo cancels the suggestion.</p>' +
       '<p>Build three rows with 3 cards on top, 5 in the middle, 5 at the bottom. You start with 5 cards, then four times get 3, place 2 and discard 1.</p>' +
       '<p>The bottom must be at least as strong as the middle, and the middle at least as strong as the top. Otherwise the hand is fouled. It loses every row and earns nothing.</p>' +
       '<p>Each row won is 1 point. Winning all three adds 3 more. Royalties are added to the score.</p>' +
@@ -376,7 +378,7 @@
       '<tr><td>Royal flush</td><td>25</td><td>50</td></tr></table>' +
       '<p>On top, a pair of sixes is 1, sevens 2, and so on up to aces 9. Three of a kind is 10 for twos up to 22 for aces.</p>' +
       '<p>To reach Fantasyland, finish with queens or better on top without fouling to get all 14 cards of the next hand at once. You stay there with three of a kind on top or four of a kind or better at the bottom.</p></details>' +
-      '<button class="danger" id="reset">' + (resetArmed ? 'Tap again to erase all scores' : 'Reset scores') + '</button>' +
+      '<button class="danger" id="reset">Reset scores &amp; ratings</button>' +
       '<div class="ver">Pineapple ' + VERSION + '</div></div>';
   }
   function breakdownHTML() {
@@ -402,12 +404,97 @@
     $('sheet').innerHTML = details ? breakdownHTML() : sheetHTML();
     $('sheet').showModal();
   }
-  $('app').addEventListener('click', function (e) {
-    var t = e.target;
-    if (t.closest('#menu,#mode,#offline,#details')) { openSheet(!!t.closest('#details')); return; }
-    if (t.closest('#act')) { if (S.st.over) startHand(); else confirmMove(); return; }
-    if (t.closest('#undo')) return undo();
-    if (t.closest('#hint')) return hint();
+  function openStats(level) {
+    resetArmed = false;
+    PokerStats.show($('sheet'), S.stats, level, LNAME, S.range, function (n) {
+      S.range = n; save();
+    });
+    if (!$('sheet').open) $('sheet').showModal();
+  }
+  // Capture only after the pointer has moved. Some browsers omit a synthetic
+  // click immediately after a drag, so handle short touch taps on release.
+  var drag = null, suppressClick = false;
+  function cancelDrag() {
+    if (!drag) return;
+    var d = drag;
+    drag = null;
+    if (d.copy) {
+      d.copy.remove();
+      d.source.classList.remove('dragSource');
+      if (d.target) d.target.classList.remove('dropTarget');
+      if ($('app').hasPointerCapture(d.id)) $('app').releasePointerCapture(d.id);
+    }
+  }
+  function dropTarget(e) {
+    var hit = document.elementFromPoint(e.clientX, e.clientY);
+    if (!hit || hit.closest('.info,#actions')) return null;
+    if (drag.pending && hit.closest('#tray')) return $('tray');
+    var row = hit.closest('#me .row');
+    if (!row || rowFree(+row.dataset.row) <= 0 || row.contains(drag.source)) return null;
+    return row;
+  }
+  $('app').addEventListener('pointerdown', function (e) {
+    if (drag || !e.isPrimary || e.button !== 0) return;
+    suppressClick = false;
+    var source = e.target.closest('button[data-hand]:enabled,button[data-pend]');
+    if (!source && e.pointerType === 'touch' && !e.target.closest('.info')) {
+      source = e.target.closest('#me .row.open');
+    }
+    if (!source || !myTurn() || suggesting) return;
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, source: source,
+      pending: source.hasAttribute('data-pend'), card: +(source.dataset.pend || source.dataset.hand) };
+  });
+  window.addEventListener('pointermove', function (e) {
+    if (!drag || drag.id !== e.pointerId) return;
+    if (!drag.copy) {
+      if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 7) return;
+      if (drag.source.matches('.row')) { suppressClick = true; cancelDrag(); return; }
+      $('app').setPointerCapture(e.pointerId);
+      suppressClick = true;
+      var source = drag.source, copy = source.cloneNode(true);
+      copy.classList.add('floating');
+      copy.removeAttribute('data-hand');
+      copy.removeAttribute('data-pend');
+      copy.setAttribute('aria-hidden', 'true');
+      copy.tabIndex = -1;
+      copy.style.setProperty('--w', source.offsetWidth + 'px');
+      document.body.appendChild(copy);
+      drag.copy = copy;
+      source.classList.add('dragSource');
+    }
+    drag.copy.style.left = e.clientX + 'px';
+    drag.copy.style.top = e.clientY + 'px';
+    var target = dropTarget(e);
+    if (drag.target !== target) {
+      if (drag.target) drag.target.classList.remove('dropTarget');
+      drag.target = target;
+      if (target) target.classList.add('dropTarget');
+    }
+  });
+  window.addEventListener('pointerup', function (e) {
+    if (!drag || drag.id !== e.pointerId) return;
+    var d = drag, target = d.copy && dropTarget(e);
+    cancelDrag();
+    if (!d.copy && e.pointerType === 'touch') {
+      suppressClick = true;
+      if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 7) cardTap(d.source);
+      return;
+    }
+    if (!target || !myTurn() || suggesting) return;
+    if (target === $('tray')) return unplace(d.card);
+    if (d.pending) {
+      pend = pend.filter(function (x) { return x.card !== d.card; });
+      suggested = false;
+    }
+    sel = d.card;
+    place(+target.dataset.row);
+  });
+  window.addEventListener('pointercancel', function (e) { if (drag && drag.id === e.pointerId) cancelDrag(); });
+  $('app').addEventListener('lostpointercapture', function (e) {
+    if (e.target === $('app') && drag && drag.id === e.pointerId) cancelDrag();
+  });
+  window.addEventListener('blur', cancelDrag);
+  function cardTap(t) {
     var h = t.closest('[data-hand]');
     if (h) {
       if (myTurn() && !suggesting && pend.length < need()) { sel = +h.dataset.hand; save(); render(); }
@@ -417,6 +504,16 @@
     if (pd) { unplace(+pd.dataset.pend); return; }
     var row = t.closest('#me .row.open');
     if (row && !t.closest('.info')) place(+row.dataset.row);
+  }
+  $('app').addEventListener('click', function (e) {
+    if (drag || (suppressClick && (e.detail || e.pointerType))) return;
+    var t = e.target;
+    if (t.closest('#score')) return openStats(S.level);
+    if (t.closest('#menu,#mode,#offline,#details')) { openSheet(!!t.closest('#details')); return; }
+    if (t.closest('#act')) { if (S.st.over) startHand(); else confirmMove(); return; }
+    if (t.closest('#undo')) return undo();
+    if (t.closest('#hint')) return hint();
+    cardTap(t);
   });
   $('sheet').addEventListener('change', function (e) {
     if (e.target.matches('#four,#fast')) {
@@ -426,6 +523,7 @@
   });
   $('sheet').addEventListener('click', function (e) {
     var t = e.target, lv = t.closest('[data-level]');
+    if (t.closest('#viewStats')) return openStats(S.nextLevel || S.level);
     if (lv) {
       var choice = lv.dataset.level;
       // Once either player has committed, keep this hand and its score with the same opponent.
@@ -434,7 +532,7 @@
       resetArmed = false; save(); render(); $('sheet').innerHTML = sheetHTML(); return;
     }
     if (t.closest('#reset')) {
-      if (!resetArmed) { resetArmed = true; t.textContent = 'Tap again to erase all scores'; return; }
+      if (!resetArmed) { resetArmed = true; t.textContent = 'Tap again to erase scores, ratings and history'; return; }
       resetArmed = false; S.stats = blankStats(); save(); render();
       $('sheet').innerHTML = sheetHTML(); return;
     }
