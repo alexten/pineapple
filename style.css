@@ -153,6 +153,11 @@ button:active:enabled { filter: brightness(.87); }
 #prompt { font-size: clamp(12px, 3.65vw, 15px); color: var(--muted); justify-content: space-between; width: min(100%, 520px); margin-bottom: calc(var(--fw) * .11); }
 #prompt b { color: var(--gold); }
 #prompt .mini { font-size: 1.08em; }
+#sortHand { flex: none; border-radius: 10px; padding: 3px; background: #052922; }
+#sortHand button { min-width: 56px; min-height: 38px; }
+#sortHand [aria-pressed=true] { background: var(--gold); color: var(--dark); }
+#app:not(.wide) #sortHand + span { margin-left: 8px; text-align: right; }
+.small #sortHand button { min-width: 46px; min-height: 32px; padding: 0 7px; }
 #actions { width: min(100%, 520px); display: grid; gap: 8px; grid-template-columns: 1fr 1fr 2fr; }
 #actions button {
   gap: .38em; background: #ffffff10; font-size: clamp(13px, 3.7vw, 16px); font-weight: 600;

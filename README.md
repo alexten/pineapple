@@ -13,6 +13,7 @@ The deck, unfinished moves, settings and scores are stored on the device. Cleari
 ## Playing
 
 - Drag a card to a row or tap a row to place the selected card. Move a highlighted card between rows or drag it back to your hand. Tap controls also work.
+- In Fantasyland, choose **Rank** for high cards first or **Suit** to group suits with high cards first in each group. The game remembers your choice on this device.
 - On a fresh deal, **Hint** previews a move using the Hard engine and only information available to you. Undo removes the entire suggestion. Nothing is final until you confirm.
 - After the first five cards, place two of each three-card draw. The game shows the remaining discard and flags fouls between completed rows.
 - Open the menu for the rules, four-color suits, faster turns and separate scores for Easy, Normal and Hard. After a player commits, changing difficulty applies to the next hand.

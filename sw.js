@@ -1,5 +1,5 @@
 // A complete release is installed together. Bump VERSION with any game change.
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const PREFIX = 'pineapple:' + self.registration.scope + ':';
 const CACHE = PREFIX + VERSION;
 const assets = [

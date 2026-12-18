@@ -1,7 +1,7 @@
 /* Pineapple poker: the game screen. Rules and the opponent live in engine.js. */
 (function () {
   'use strict';
-  var KEY = 'pineapple.v1', VERSION = '1.2.0';
+  var KEY = 'pineapple.v1', VERSION = '1.3.0';
   var RANKS = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A'];
   var LEVELS = ['easy', 'normal', 'hard'], LNAME = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
   var LDESC = {
@@ -191,7 +191,10 @@
   }
   function sortedHand() {
     var hand = S.st.players[0].hand.slice();
-    if (hand.length === 14) hand.sort(function (a, b) { return (b >> 2) - (a >> 2) || (a & 3) - (b & 3); });
+    if (hand.length === 14) hand.sort(function (a, b) {
+      var rank = (b >> 2) - (a >> 2), suit = (a & 3) - (b & 3);
+      return S.flSort === 'suit' ? suit || rank : rank || suit;
+    });
     return hand;
   }
 
@@ -284,7 +287,13 @@
         var discard = pl.hand.find(function (c) { return !isPending(c); });
         msg = suggested ? 'Suggested move' : 'Ready to confirm';
         if (discard != null) msg = (suggested ? 'Hint · ' : '') + 'Discard ' + miniHTML(discard);
-      } else msg = 'Drag or tap a row for ' + miniHTML(sel);
+      } else msg = (pl.fl ? 'Place ' : 'Drag or tap a row for ') + miniHTML(sel);
+      if (pl.fl) {
+        return '<div class="switch" id="sortHand" role="group" aria-label="Sort Fantasyland cards by">' +
+          '<button data-sort="rank" aria-pressed="' + (S.flSort !== 'suit') + '">Rank</button>' +
+          '<button data-sort="suit" aria-pressed="' + (S.flSort === 'suit') + '">Suit</button>' +
+          '</div><span>' + msg + '</span>';
+      }
     }
     return '<b>' + title + '</b><span>' + msg + '</span>';
   }
@@ -313,7 +322,8 @@
       ow = wide ? cw : Math.round(cw * .79);
       fw = Math.min(Math.floor(rackW), Math.round(cw * 1.12), fl ? (small ? 36 : 72) : 140);
       var cardsH = fw * 1.36 * lines + gap * (lines - 1);
-      tray = wide ? Math.max(small ? 70 : 102, cardsH) + (small ? 18 : 48) : cardsH + (h < 650 ? 95 : 112);
+      tray = wide ? Math.max(small ? 70 : 102, cardsH) + (small ? 18 : 48) :
+        cardsH + (h < 650 ? 95 : 112) + (fl ? 14 : 0);
       if (head + (3 * cw * 1.36 + 2 * gap) + (wide ? 0 : 3 * ow * 1.36 + 2 * gap) +
           tray + (wide ? small ? 12 : 48 : 32) <= h) break;
     }
@@ -508,6 +518,16 @@
   $('app').addEventListener('click', function (e) {
     if (drag || (suppressClick && (e.detail || e.pointerType))) return;
     var t = e.target;
+    var sort = t.closest('#sortHand button');
+    if (sort) {
+      S.flSort = sort.dataset.sort;
+      save();
+      $('sortHand').querySelectorAll('button').forEach(function (b) {
+        b.setAttribute('aria-pressed', b === sort);
+      });
+      $('hand').innerHTML = handHTML();
+      return;
+    }
     if (t.closest('#score')) return openStats(S.level);
     if (t.closest('#menu,#mode,#offline,#details')) { openSheet(!!t.closest('#details')); return; }
     if (t.closest('#act')) { if (S.st.over) startHand(); else confirmMove(); return; }

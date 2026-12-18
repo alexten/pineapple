@@ -23,6 +23,7 @@ const server = http.createServer((req, res) => {
 
 async function play(page, mode) {
   const click = selector => page.locator(selector).click();
+  assert.equal(await page.locator('#sortHand').count(), 0);
   await click('#menu');
   await click('[data-level="' + mode + '"]');
   await page.check('#fast');
@@ -174,11 +175,35 @@ async function fantasyland(page) {
   });
   await page.reload();
   assert.equal(await page.locator('#hand.fl .card').count(), 14);
+  const order = () => page.locator('[data-hand]').evaluateAll(cards => cards.map(c => +c.dataset.hand));
+  const dealt = await page.evaluate(() => JSON.parse(localStorage.getItem('pineapple.v1')).st.players[0].hand);
+  const rank = (a,b) => Math.floor(b / 4) - Math.floor(a / 4);
+  const suit = (a,b) => a % 4 - b % 4;
+  const ranked = dealt.slice().sort((a,b) => rank(a,b) || suit(a,b));
+  const suited = dealt.slice().sort((a,b) => suit(a,b) || rank(a,b));
+  assert.deepEqual(await order(), ranked);
+  await page.tap('[data-sort=suit]');
+  assert.deepEqual(await order(), suited);
+  await page.tap('#me .row:first-child .slot >> nth=0');
+  await page.tap('#hand .card >> nth=3');
+  const draft = () => page.evaluate(() => JSON.parse(localStorage.getItem('pineapple.v1')).draft);
+  const before = await draft();
+  assert.equal(before.cards[0].card, ranked[0]);
+  await page.tap('[data-sort=rank]');
+  assert.deepEqual(await order(), ranked.slice(1));
+  await page.tap('[data-sort=suit]');
+  await page.reload();
+  assert.deepEqual(await draft(), before);
+  assert.deepEqual(await order(), suited.filter(c => c !== ranked[0]));
+  assert.equal(await page.getAttribute('[data-sort=suit]', 'aria-pressed'), 'true');
+  assert.equal(await page.getAttribute('#hand .sel', 'data-hand'), String(before.selected));
+  await page.tap('#undo');
+  assert.deepEqual(await order(), suited);
   for (const [width, height] of [[320,568],[390,800],[844,390],[768,1024],[1366,768]]) {
     await page.setViewportSize({width, height});
     await page.waitForTimeout(100);
     const fits = await page.evaluate(() =>
-      [...document.querySelectorAll('.card,.slot,#act,#hint,#menu')].every(e => {
+      [...document.querySelectorAll('.card,.slot,#act,#hint,#menu,[data-sort]')].every(e => {
         const r = e.getBoundingClientRect();
         return r.x >= 0 && r.y >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
       }));
@@ -187,6 +212,9 @@ async function fantasyland(page) {
   await page.click('#hint');
   await page.waitForSelector('#act:enabled');
   assert.equal(await page.locator('#me .pend').count(), 13);
+  const hint = await draft();
+  await page.tap('[data-sort=rank]');
+  assert.deepEqual(await draft(), hint);
   await page.click('#act');
   await page.waitForSelector('#details');
   console.log('Fantasyland passed');
