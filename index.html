@@ -2,13 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>Pineapple</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pineapple Poker</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Pineapple">
-<meta name="theme-color" content="#082c20">
+<meta name="theme-color" content="#092b28">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
@@ -20,20 +20,46 @@
   <symbol id="s1" viewBox="0 0 100 100"><path d="M50 90C20 62 5 44 5 28 5 14 16 6 28 6c10 0 18 6 22 14 4-8 12-14 22-14 12 0 23 8 23 22 0 16-15 34-45 62z"/></symbol>
   <symbol id="s2" viewBox="0 0 100 100"><path d="M50 4l36 46-36 46-36-46z"/></symbol>
   <symbol id="s3" viewBox="0 0 100 100"><circle cx="50" cy="27" r="21"/><circle cx="26" cy="59" r="21"/><circle cx="74" cy="59" r="21"/><path d="M45 55c0 20-3 32-10 41h30c-7-9-10-21-10-41z"/></symbol>
+  <symbol id="fruit" viewBox="0 0 40 56">
+    <path fill="currentColor" d="M17 17Q12 11 3 10q5 6 8 10a19 19 0 0118 0q3-5 8-10-9 1-14 7Q29 7 32 4q-6 1-10 7Q23 6 20 0q-4 6-2 11Q14 5 8 4q5 7 9 13Z"/>
+    <rect x="5" y="18" width="30" height="36" rx="14" fill="currentColor"/>
+    <path fill="none" stroke="#122e28" stroke-width="1.7" d="M7 25l23 25M15 18l21 23M5 36l16 18M25 18l10 11M33 25L10 50M25 18L4 41M35 36L19 54M15 18L5 29"/>
+  </symbol>
+  <symbol id="menuIcon" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+  <symbol id="undoIcon" viewBox="0 0 24 24"><path d="M9 4 3 10l6 6M4 10h10a6 6 0 0 1 6 6v3"/></symbol>
+  <symbol id="hintIcon" viewBox="0 0 24 24"><path d="M9 17c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9ZM10 21h4"/></symbol>
+  <symbol id="cloud" viewBox="0 0 24 24"><path d="M6 18a5 5 0 0 1-.7-10A7 7 0 0 1 19 9a4.5 4.5 0 0 1 0 9M9 15l3 3 5-6"/></symbol>
+  <symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="bot" viewBox="0 0 64 64" fill="currentColor">
+    <path d="M30 11h4v11h-4zM7 30h5v12H7zm45 0h5v12h-5z"/><circle cx="32" cy="12" r="4"/>
+    <rect x="14" y="20" width="36" height="31" rx="9"/>
+    <rect x="18" y="26" width="28" height="14" rx="7" fill="#103832"/>
+    <circle cx="26" cy="33" r="3"/><circle cx="38" cy="33" r="3"/><path stroke="#103832" stroke-width="2.5" stroke-linecap="round" d="M28 45h8"/>
+  </symbol>
 </svg>
 
 <div id="app">
-  <header id="bar"></header>
+  <header id="bar">
+    <div class="brand"><svg aria-hidden="true"><use href="#fruit"/></svg>Pineapple</div>
+    <button id="offline" type="button"></button>
+    <div id="score"></div>
+    <button id="menu" aria-label="Game menu" type="button"><svg class="icon"><use href="#menuIcon"/></svg></button>
+  </header>
   <main id="table">
-    <section id="opp" class="board opp"></section>
-    <section id="me" class="board me"></section>
+    <section id="opp" aria-label="Computer" class="board opp"></section>
+    <section id="me" aria-label="You" class="board me"></section>
   </main>
   <footer id="tray">
+    <div id="prompt" aria-live="polite"></div>
     <div id="hand"></div>
-    <button id="act" type="button"></button>
+    <div id="actions">
+      <button id="undo" type="button"><svg class="icon"><use href="#undoIcon"/></svg>Undo</button>
+      <button id="hint" type="button"><svg class="icon"><use href="#hintIcon"/></svg>Hint</button>
+      <button id="act" type="button"></button>
+    </div>
   </footer>
 </div>
-<div id="sheet" hidden></div>
+<dialog id="sheet" aria-label="Game menu"></dialog>
 
 <script src="engine.js"></script>
 <script src="app.js"></script>

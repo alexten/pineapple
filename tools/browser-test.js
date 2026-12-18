@@ -1,0 +1,156 @@
+// Optional browser regression tests. Run with Playwright available on Node's module path.
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const { execFileSync } = require('node:child_process');
+const { chromium, webkit } = require('playwright');
+
+const root = path.join(__dirname, '..');
+const mime = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html',
+  '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+const server = http.createServer((req, res) => {
+  const relative = new URL(req.url, 'http://localhost').pathname.slice('/pineapple/'.length) || 'index.html';
+  const file = path.resolve(root, relative);
+  const type = mime[path.extname(file)];
+  if (!file.startsWith(root + path.sep) || !type || !fs.existsSync(file)) return res.writeHead(404).end();
+  res.setHeader('Content-Type', type);
+  res.end(fs.readFileSync(file));
+});
+
+async function play(page, mode) {
+  const click = selector => page.locator(selector).click();
+  await click('#menu');
+  await click('[data-level="' + mode + '"]');
+  await page.check('#fast');
+  await page.check('#four');
+  await click('#close');
+  await click('#me .slots >> nth=1');
+  await click('#hand .card >> nth=2');
+  const snapshot = () => page.evaluate(() => JSON.parse(localStorage.getItem('pineapple.v1')));
+  const state = await snapshot();
+  assert.equal(state.level, mode);
+  assert.equal(state.draft.cards.length, 1);
+  await page.reload();
+  await page.waitForSelector('#me .pend');
+  assert.deepEqual((await snapshot()).draft, state.draft);
+  assert.equal(await page.locator('.sel').getAttribute('data-hand'), String(state.draft.selected));
+  await click('#undo');
+  await click('#hint');
+  await click('#undo:enabled');
+  assert.equal(await page.locator('.pend').count(), 0);
+  for (let i = 0; i < 5; i++) {
+    await click('#hint:enabled');
+    await click('#act:enabled');
+    if (!i) {
+      // Resume during or immediately after the opponent's move.
+      await page.reload();
+      await page.waitForSelector('#hint:enabled');
+      await click('#menu');
+      await click('[data-level="' + (mode === 'easy' ? 'hard' : 'easy') + '"]');
+      await click('#close');
+    }
+  }
+  await click('#details');
+  await click('#close');
+  const end = await snapshot();
+  assert.equal(end.stats[mode].h, 1);
+  assert.equal(end.stats[mode].p, end.st.result.total);
+  assert.equal(end.st.players[0].discards.length, 4);
+  await page.reload();
+  assert.deepEqual((await snapshot()).stats, end.stats);
+  await click('#act');
+  assert.equal((await snapshot()).level, end.nextLevel);
+  console.log(mode, 'passed');
+}
+
+async function checkFoul(page) {
+  await page.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem('pineapple.v1'));
+    s.st = OFC.newHand(0, [true, false], Array.from({length: 52}, (_, i) => i));
+    // Three twos on top outrank a middle row of two pair.
+    s.draft = { cards: [0,1,2,4,5,8,9,12,3,6,7,10,11].map((card, i) =>
+      ({card, row: i < 3 ? 0 : i < 8 ? 1 : 2})) };
+    localStorage.setItem('pineapple.v1', JSON.stringify(s));
+  });
+  await page.reload();
+  assert.equal(await page.locator('#act').textContent(), 'Confirm foul');
+  await page.click('#me .pend >> nth=1');
+  assert(await page.locator('#act').isDisabled());
+  assert.equal(await page.locator('.sel').getAttribute('data-hand'), '1');
+}
+
+async function fantasyland(page) {
+  await page.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem('pineapple.v1'));
+    s.st = OFC.newHand(0, [true, true], Array.from({length: 52}, (_, i) => (13 + i * 7) % 52));
+    delete s.draft;
+    localStorage.setItem('pineapple.v1', JSON.stringify(s));
+  });
+  await page.reload();
+  assert.equal(await page.locator('#hand.fl .card').count(), 14);
+  for (const [width, height] of [[320,568],[390,800],[844,390],[768,1024],[1366,768]]) {
+    await page.setViewportSize({width, height});
+    await page.waitForTimeout(100);
+    const fits = await page.evaluate(() =>
+      [...document.querySelectorAll('.card,.slot,#act,#hint,#menu')].every(e => {
+        const r = e.getBoundingClientRect();
+        return r.x >= 0 && r.y >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
+      }));
+    assert(fits, 'Cards and actions must fit at ' + width + '×' + height);
+  }
+  await page.click('#hint');
+  await page.waitForSelector('#act:enabled');
+  assert.equal(await page.locator('#me .pend').count(), 13);
+  await page.click('#act');
+  await page.waitForSelector('#details');
+  console.log('Fantasyland passed');
+}
+
+async function run() {
+  const browser = process.env.BROWSER === 'webkit' ? await webkit.launch() :
+    await chromium.launch({channel: process.env.CHANNEL || undefined});
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pineapple-'));
+  const errors = [];
+  try {
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const url = 'http://127.0.0.1:' + server.address().port + '/pineapple/';
+    const context = await browser.newContext({viewport: {width: 390, height: 800}, hasTouch: true});
+    context.setDefaultTimeout(7500);
+    context.on('weberror', err => errors.push(err.error().message));
+    let page = await context.newPage();
+    await page.goto(url);
+    await page.waitForSelector('#offline.ready');
+    await page.evaluate(() => caches.open('other-app'));
+    await context.setOffline(true);
+    server.close();
+    await page.close();
+    page = await context.newPage();
+    await page.goto(url + '?offline=1');
+    await page.waitForSelector('#offline.ready');
+    assert(await page.evaluate(() => caches.has('other-app')));
+    for (const level of ['easy', 'normal', 'hard']) {
+      await page.evaluate(() => localStorage.clear());
+      await page.goto(url + 'index.html?mode=' + level);
+      await play(page, level);
+    }
+    await checkFoul(page);
+    await fantasyland(page);
+    const file = path.join(dir, 'Pineapple.html');
+    execFileSync(process.execPath, [path.join(__dirname, 'standalone.js'), file]);
+    const local = await context.newPage();
+    await local.goto(pathToFileURL(file).href);
+    await local.waitForSelector('#offline.ready');
+    await play(local, 'normal');
+    console.log('Standalone passed');
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    if (server.listening) server.close();
+    fs.rmSync(dir, {recursive: true, force: true});
+  }
+}
+run().catch(error => { console.error(error); process.exitCode = 1; });

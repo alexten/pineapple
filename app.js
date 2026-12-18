@@ -1,13 +1,13 @@
 /* Pineapple poker: the game screen. Rules and the opponent live in engine.js. */
 (function () {
   'use strict';
-  var KEY = 'pineapple.v1', VERSION = '1.0.0';
+  var KEY = 'pineapple.v1', VERSION = '1.1.0';
   var RANKS = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A'];
   var LEVELS = ['easy', 'normal', 'hard'], LNAME = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
   var LDESC = {
-    easy: 'Plays it safe, makes mistakes and never chases Fantasyland.',
-    normal: 'Looks a little ahead. Solid, but beatable.',
-    hard: 'Plays the rest of the hand out thousands of times before every move.'
+    easy: 'Plays cautiously and gives no extra weight to Fantasyland.',
+    normal: 'Looks a few moves ahead and takes occasional risks.',
+    hard: 'Plays for Fantasyland. When first to act on the last draw against a visible board, it checks every possible reply.'
   };
   var START = [0, 3, 8], SIZE = [3, 5, 5];
   var $ = function (id) { return document.getElementById(id); };
@@ -25,12 +25,20 @@
     } catch (e) { /* first run or private mode */ }
     return { level: 'normal', stats: blankStats(), st: null, first: 0, nextFL: [false, false] };
   }
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* ignore */ } }
+  var storageOK = true;
+  function save() {
+    S.draft = myTurn() ? { cards: pend, selected: sel, suggested: suggested } : null;
+    try { localStorage.setItem(KEY, JSON.stringify(S)); storageOK = true; }
+    catch (e) { storageOK = false; }
+    showOffline();
+  }
 
   var S = load();
   var pend = [];          // cards put on the board this turn, not yet confirmed: {card, row}
   var sel = null;         // the hand card that the next tap on a row will place
   var thinking = false, fresh = {}, token = 0, resetArmed = false;
+  var suggesting = false, suggested = false;
+  var offline = 'Checking';
 
   function randInt(n) {
     var a = new Uint32Array(1), lim = Math.floor(4294967296 / n) * n;
@@ -42,7 +50,10 @@
   var worker = null, waiting = {}, reqId = 0;
   function startWorker() {
     try {
-      worker = new Worker('worker.js');
+      var source = $('inlineWorker');
+      var url = source && URL.createObjectURL(new Blob([source.textContent], { type: 'text/javascript' }));
+      worker = new Worker(url || 'worker.js');
+      if (url) URL.revokeObjectURL(url);
       worker.onmessage = function (e) {
         var w = waiting[e.data.id]; delete waiting[e.data.id];
         if (w) w.cb(e.data.move);
@@ -66,6 +77,8 @@
 
   // ------------------------------------------------------------ game flow
   function startHand() {
+    S.level = S.nextLevel || S.level;
+    delete S.nextLevel;
     S.st = OFC.newHand(S.first, S.nextFL, OFC.freshDeck(randInt));
     S.first = 1 - S.first;
     fresh = {};
@@ -81,14 +94,25 @@
     if (r.nextFL[0] && !st.players[0].fl) k.fl++;
     S.nextFL = r.nextFL;
   }
-  function advance() {
+  function advance(draft) {
     var st = S.st;
-    pend = []; sel = null; thinking = false;
+    pend = []; sel = null; thinking = false; suggested = suggesting = false;
     if (st.over) { finish(); save(); render(); return; }
     var p = OFC.deal(st);
-    save();
-    if (p === 0) { sel = st.players[0].hand[0]; render(); return; }
-    thinking = true; render();
+    if (p === 0) {
+      if (draft) {
+        draft.cards.forEach(function (x) {
+          if (st.players[0].hand.includes(x.card) && !isPending(x.card) &&
+              rowFree(x.row) > 0 && pend.length < need()) pend.push(x);
+        });
+        suggested = draft.suggested && pend.length === need();
+      }
+      autoSelect();
+      if (draft && sel != null && st.players[0].hand.includes(draft.selected) && !isPending(draft.selected))
+        sel = draft.selected;
+      save(); render(); return;
+    }
+    thinking = true; save(); render();
     var my = ++token, t0 = Date.now();
     askAI(OFC.viewFor(st, 1), S.level, function (move) {
       setTimeout(function () {
@@ -97,7 +121,7 @@
         fresh = {};
         if (!st.players[1].fl) move.placements.forEach(function (x) { fresh[x.card] = 1; });
         advance();
-      }, Math.max(0, 450 - (Date.now() - t0)));
+      }, Math.max(0, (S.fast ? 0 : 350) - (Date.now() - t0)));
     });
   }
 
@@ -113,18 +137,32 @@
   function autoSelect() {
     sel = null;
     if (pend.length >= need()) return;
-    var hand = S.st.players[0].hand;
+    var hand = sortedHand();
     for (var i = 0; i < hand.length; i++) if (!isPending(hand[i])) { sel = hand[i]; return; }
   }
   function place(row) {
-    if (!myTurn() || sel == null || pend.length >= need() || rowFree(row) <= 0) return;
+    if (!myTurn() || suggesting || sel == null || pend.length >= need() || rowFree(row) <= 0) return;
     pend.push({ card: sel, row: row });
-    autoSelect(); render();
+    autoSelect(); save(); render();
   }
   function unplace(card) {
     if (!myTurn()) return;
     pend = pend.filter(function (x) { return x.card !== card; });
-    sel = card; render();
+    suggested = false; sel = card; save(); render();
+  }
+  function undo() {
+    if (!myTurn() || !pend.length) return;
+    if (!suggested) return unplace(pend[pend.length - 1].card);
+    suggested = false; pend = []; autoSelect(); save(); render();
+  }
+  function hint() {
+    if (!myTurn() || pend.length || suggesting) return;
+    suggesting = true; render();
+    askAI(OFC.viewFor(S.st, 0), 'hard', function (move) {
+      suggesting = false; suggested = true;
+      pend = move.placements; sel = null;
+      save(); render();
+    });
   }
   function confirmMove() {
     if (!myTurn() || pend.length !== need()) return;
@@ -134,214 +172,317 @@
   }
 
   // ------------------------------------------------------------ drawing
-  function signed(n) { return n > 0 ? '+' + n : n < 0 ? '\u2212' + Math.abs(n) : '0'; }
+  var ROWS = ['Top', 'Middle', 'Bottom'];
+  var SUITS = ['spades', 'hearts', 'diamonds', 'clubs'];
+
+  function signed(n) { return n > 0 ? '+' + n : n < 0 ? '−' + Math.abs(n) : '0'; }
+  function icon(id) { return '<svg class="icon" aria-hidden="true"><use href="#' + id + '"/></svg>'; }
+  function suit(c) { return '<svg class="st" aria-hidden="true"><use href="#s' + (c & 3) + '"/></svg>'; }
+  function cardLabel(c) { return RANKS[c >> 2] + ' of ' + SUITS[c & 3]; }
   function cardHTML(c, cls, attrs) {
-    var r = c >> 2, s = c & 3;
-    return '<div class="card' + (s === 1 || s === 2 ? ' red' : '') + (cls ? ' ' + cls : '') + '"' + (attrs ? ' ' + attrs : '') + '>' +
-      '<span class="rk' + (r === 8 ? ' ten' : '') + '">' + RANKS[r] + '</span>' +
-      '<svg class="st" viewBox="0 0 100 100"><use href="#s' + s + '"/></svg></div>';
+    var tag = attrs ? 'button' : 'div';
+    var rank = '<span class="rk">' + RANKS[c >> 2] + '</span>';
+    return '<' + tag + ' class="card s' + (c & 3) + ' ' + cls + '" ' + (attrs || '') +
+      ' aria-label="' + (cls === 'pend' ? 'Return ' : '') + cardLabel(c) + '">' +
+      rank + suit(c) + rank + '</' + tag + '>';
   }
   function miniHTML(c) {
-    var s = c & 3;
-    return '<span class="mini' + (s === 1 || s === 2 ? ' red' : '') + '">' + RANKS[c >> 2] +
-      '<svg viewBox="0 0 100 100"><use href="#s' + s + '"/></svg></span>';
+    return '<span class="mini s' + (c & 3) + '" aria-label="' + cardLabel(c) + '">' + RANKS[c >> 2] + suit(c) + '</span>';
   }
-  function rowRoyalty(board, row) {
-    var b = board, s = START[row];
-    for (var i = 0; i < SIZE[row]; i++) if (b[s + i] < 0) return 0;
-    if (row === 0) return OFC.royTop(OFC.eval3(b[0], b[1], b[2]));
-    var v = OFC.eval5(b[s], b[s + 1], b[s + 2], b[s + 3], b[s + 4]);
-    return row === 1 ? OFC.royMid(v) : OFC.royBot(v);
+  function sortedHand() {
+    var hand = S.st.players[0].hand.slice();
+    if (hand.length === 14) hand.sort(function (a, b) { return (b >> 2) - (a >> 2) || (a & 3) - (b & 3); });
+    return hand;
   }
-  function gutHTML(p, row) {
-    var st = S.st, r = st.result, out = '', roy;
-    if (st.over) {
-      if (p === 0 && !(r.foul[0] && r.foul[1])) {
-        var x = r.rows[row];
-        out += '<span class="' + (x > 0 ? 'w' : x < 0 ? 'l' : 't') + '">' + signed(x) + '</span>';
+
+  // Include unconfirmed cards in the row values. Never expose a hidden Fantasyland hand.
+  function preview(p) {
+    var pl = S.st.players[p], hidden = p === 1 && pl.fl && !S.st.over;
+    var rows = START.map(function (start, row) {
+      var cards = pl.board.slice(start, start + SIZE[row]).filter(function (c) { return c >= 0; });
+      if (p === 0) pend.forEach(function (x) { if (x.row === row) cards.push(x.card); });
+      var value = null;
+      if (!hidden && cards.length === SIZE[row]) value = (row ? OFC.eval5 : OFC.eval3).apply(null, cards);
+      return { cards: cards, value: value, roy: value == null ? 0 : [OFC.royTop, OFC.royMid, OFC.royBot][row](value) };
+    });
+    var foul = '';
+    for (var i = 0; i < 2; i++) {
+      for (var j = i + 1; j < 3; j++) {
+        if (rows[i].value != null && rows[j].value != null && rows[i].value > rows[j].value)
+          foul = ROWS[i] + ' beats ' + ROWS[j].toLowerCase();
       }
-      roy = r.rowRoy[p][row];
-    } else {
-      if (p === 1 && st.players[1].fl) return '';
-      roy = rowRoyalty(st.players[p].board, row);
     }
-    if (roy) out += '<span class="roy">\u2605' + roy + '</span>';
-    return out;
+    return { rows: rows, foul: foul, hidden: hidden };
   }
   function infoHTML(p) {
     var st = S.st, pl = st.players[p];
-    var h = p === 1 ? '<b>Computer</b><span>' + LNAME[S.level] + '</span>' : '<b>You</b>';
-    if (pl.fl) h += '<span class="tag">Fantasyland</span>';
-    if (p === 0 && pl.discards.length) h += '<span class="minis">' + pl.discards.map(miniHTML).join('') + '</span>';
-    return '<div class="info">' + h + '</div>';
+    var avatar = '<svg aria-hidden="true"><use href="#' + (p ? 'bot' : 's0') + '"/></svg>';
+    var status = p ? '<button id="mode">' + LNAME[S.level] + icon('chevron') + '</button>' :
+      '<span class="turn">' + (st.over ? 'Showdown' : thinking ? 'Waiting' : 'Your turn') + '</span>';
+    if (st.over && st.result.foul[p]) status = '<span class="neg">Foul</span>';
+    else if (pl.fl) status = '<span class="gold">Fantasyland</span>';
+    var discards = !p && pl.discards.length ? '<div class="minis" aria-label="Discards">' + pl.discards.map(miniHTML).join('') + '</div>' : '';
+    return '<div class="info"><div class="identity"><div class="chip">' + avatar + '</div><div><b>' +
+      (p ? 'Computer' : 'You') + '</b>' + status + '</div></div>' + discards + '</div>';
   }
-  function boardHTML(p) {
-    var st = S.st, pl = st.players[p], me = p === 0, html = '';
-    var hidden = !me && pl.fl && !st.over;
-    var canPlace = me && myTurn() && sel != null && pend.length < need();
-    for (var row = 0; row < 3; row++) {
-      var cells = '', filled = 0, i;
-      for (i = 0; i < SIZE[row]; i++) {
-        var c = pl.board[START[row] + i];
-        if (c < 0) continue;
-        filled++;
-        cells += hidden ? '<div class="card back"></div>' : cardHTML(c, fresh[c] ? 'new' : '');
+  function boardHTML(p, board) {
+    var st = S.st, r = st.result, canPlace = !p && myTurn() && !suggesting && sel != null;
+    return board.rows.map(function (row, i) {
+      var free = SIZE[i] - row.cards.length, open = canPlace && free > 0;
+      var cells = row.cards.map(function (c) {
+        if (board.hidden) return '<div class="card back"><svg><use href="#fruit"/></svg></div>';
+        if (!p && isPending(c)) return cardHTML(c, 'pend', 'data-pend="' + c + '"');
+        return cardHTML(c, fresh[c] ? 'new' : '');
+      }).join('');
+      if (free) {
+        var slots = '<span class="slot"></span>'.repeat(free);
+        cells += open ? '<button class="slots" aria-label="Place ' + cardLabel(sel) + ' on ' + ROWS[i] + '">' + slots + '</button>' : slots;
       }
-      if (me) pend.forEach(function (x) {
-        if (x.row === row) { cells += cardHTML(x.card, 'pend', 'data-pend="' + x.card + '"'); filled++; }
-      });
-      for (i = filled; i < SIZE[row]; i++) cells += '<div class="slot"></div>';
-      html += '<div class="row' + (canPlace && filled < SIZE[row] ? ' open' : '') + '" data-row="' + row + '">' +
-        '<div class="cards">' + cells + '</div>' + (row === 0 ? infoHTML(p) : '') +
-        '<div class="gut">' + gutHTML(p, row) + '</div></div>';
-    }
-    if (st.over && st.result.foul[p]) html += '<div class="stamp">FOUL</div>';
-    return html;
-  }
-  function resultHTML() {
-    var r = S.st.result, t = r.total, line;
-    if (r.foul[0] && r.foul[1]) line = 'Both hands fouled, no points.';
-    else if (r.foul[0]) line = 'You fouled: \u22126' + (r.roy[1] ? ' and ' + r.roy[1] + ' in royalties' : '') + '.';
-    else if (r.foul[1]) line = 'Computer fouled: +6' + (r.roy[0] ? ' and your ' + r.roy[0] + ' in royalties' : '') + '.';
-    else line = 'Rows ' + signed(r.lines) + (r.scoop ? ', scoop ' + signed(r.scoop) : '') + ', royalties ' + r.roy[0] + ' vs ' + r.roy[1] + '.';
-    if (r.nextFL[0]) line += '<br><b>You play the next hand in Fantasyland.</b>';
-    if (r.nextFL[1]) line += '<br><b>Computer goes to Fantasyland.</b>';
-    return '<div class="result"><div class="big ' + (t > 0 ? 'pos' : t < 0 ? 'neg' : 'zero') + '">' + signed(t) + '</div>' +
-      '<div class="lines">' + line + '</div></div>';
-  }
-  function handHTML() {
-    var st = S.st;
-    if (st.over) return resultHTML();
-    if (!myTurn()) return '<div class="wait">Computer is thinking<span class="dots"></span></div>';
-    var full = pend.length >= need();
-    var hand = st.players[0].hand.slice();
-    if (hand.length === 14) hand.sort(function (a, b) { return (b >> 2) - (a >> 2) || (a & 3) - (b & 3); });
-    return hand.map(function (c) {
-      if (isPending(c)) return '<div class="ghost"></div>';
-      return cardHTML(c, (c === sel ? 'sel' : '') + (full ? ' out' : ''), 'data-hand="' + c + '"');
+      var detail = '';
+      if (st.over && !p) {
+        var x = r.rows[i];
+        detail = '<strong class="' + (x > 0 ? 'pos' : x < 0 ? 'neg' : '') + '">' + signed(x) + '</strong>';
+      }
+      if (row.roy && !board.foul) detail += '<strong class="gold">★' + row.roy + '</strong>';
+      if (!detail) detail = row.cards.length + ' / ' + SIZE[i];
+      return '<div class="row' + (open ? ' open' : '') + '" data-row="' + i + '">' +
+        '<div class="label">' + ROWS[i] + '<small>' + detail + '</small></div>' +
+        '<div class="cards">' + cells + '</div>' + (i ? '' : infoHTML(p)) + '</div>';
     }).join('');
   }
-  function barHTML() {
-    var k = S.stats[S.level];
-    return '<button class="pill" id="menu" type="button">' + LNAME[S.level] + ' <i>\u25BE</i></button>' +
-      '<div class="score"><span>' + k.h + (k.h === 1 ? ' hand' : ' hands') + '</span>' +
-      '<b class="' + (k.p > 0 ? 'pos' : k.p < 0 ? 'neg' : '') + '">' + signed(k.p) + '</b></div>';
+  function resultHTML() {
+    var r = S.st.result, t = r.total;
+    var line = r.foul[0] && r.foul[1] ? 'Both fouled' : r.foul[0] ? 'You fouled' :
+      r.foul[1] ? 'Computer fouled' : 'Rows ' + signed(r.lines) + (r.scoop ? ' · Scoop ' + signed(r.scoop) : '');
+    if (r.foul[0] !== r.foul[1]) line += ' ' + signed(r.lines + r.scoop);
+    line += ' · Royalties ' + signed(r.roy[0] - r.roy[1]);
+    return '<div class="result"><b class="' + (t > 0 ? 'pos' : t < 0 ? 'neg' : '') + '">' + signed(t) + '</b>' +
+      '<div>' + line + '<button id="details">Score breakdown ' + icon('chevron') + '</button></div></div>';
+  }
+  function handHTML() {
+    if (S.st.over) return resultHTML();
+    if (!myTurn()) return '<div class="wait">Computer is thinking…</div>';
+    var full = pend.length >= need();
+    return sortedHand().map(function (c) {
+      if (isPending(c)) return '<div class="ghost"></div>';
+      return cardHTML(c, c === sel ? 'sel' : full ? 'out' : '', 'data-hand="' + c +
+        '" aria-pressed="' + (c === sel) + '"' + (full || suggesting ? ' disabled' : ''));
+    }).join('');
+  }
+  function promptHTML(board) {
+    var st = S.st, pl = st.players[0], msg = '', title = '';
+    if (st.over) {
+      var fl = st.result.nextFL;
+      title = 'Hand complete';
+      msg = fl[0] && fl[1] ? 'Both in Fantasyland next' : fl[0] ? 'You earned Fantasyland' : fl[1] ? 'Computer earned Fantasyland' : '';
+    } else if (myTurn()) {
+      var left = need() - pend.length, deal = pl.discards.length + (OFC.placedCount(pl) ? 2 : 1);
+      title = pl.fl ? 'Fantasyland' : 'Deal ' + deal + ' of 5';
+      if (suggesting) msg = 'Finding a move…';
+      else if (board.foul) msg = '<span class="neg">Foul · ' + board.foul + '</span>';
+      else if (!left) {
+        var discard = pl.hand.find(function (c) { return !isPending(c); });
+        msg = suggested ? 'Suggested move' : 'Ready to confirm';
+        if (discard != null) msg = (suggested ? 'Hint · ' : '') + 'Discard ' + miniHTML(discard);
+      } else msg = 'Tap a row to place ' + miniHTML(sel);
+    }
+    return '<b>' + title + '</b><span>' + msg + '</span>';
   }
 
-  // Picks the largest card size that fits the screen, in either orientation.
+  // Match the available safe area, including mobile browser bars and a two-line Fantasyland rack.
   function layout() {
     var app = $('app'), cs = getComputedStyle(app);
-    var W = app.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-    var H = app.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
-    var land = W > H * 1.15, gap = W < 500 ? 4 : 6, gut = 46, bar = 40, btn = 48;
-    var fl = S.st && !S.st.over && S.st.players[0].hand.length === 14;
-    var cw, ow, fw;
-    for (cw = 124; cw > 30; cw--) {
-      var ch = cw * 1.4;
-      if (land) {
-        ow = cw;
-        fw = fl ? Math.min(cw, Math.floor((W - 16 - 190 - 20 - 13 * gap) / 14)) : cw;
-        if (2 * (5 * cw + 4 * gap + gut) + 44 <= W &&
-          bar + 3 * ch + 2 * gap + Math.max(fw * 1.4 + 10, btn) + 14 + 22 <= H) break;
-      } else {
-        ow = Math.round(cw * 0.72);
-        fw = fl ? Math.min(cw, Math.floor((W - 16 - 6 * gap) / 7)) : cw;
-        var tray = (fl ? 2 * fw * 1.4 + gap : fw * 1.4) + 80;
-        if (5 * cw + 4 * gap + gut + 12 <= W &&
-          bar + 3 * ow * 1.4 + 3 * ch + 4 * gap + tray + 20 <= H) break;
-      }
+    var w = app.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    var h = app.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    var wide = w >= 700 && w > h * 0.96 || w > h * 1.3;
+    var small = wide && (h < 530 || w < 850);
+    var fl = !S.st.over && S.st.players[0].hand.length === 14;
+    var gap = Math.min(10, Math.max(3, Math.round(Math.min(w, h) / 86)));
+    var gutter = wide ? Math.min(88, Math.floor(w * 0.07)) : Math.min(72, Math.floor(w * 0.15));
+    var space = wide ? Math.min(100, Math.floor(w * .065)) : 0;
+    var head = small ? 40 : Math.min(76, Math.max(46, Math.floor(h * .076)));
+    var edge = wide ? Math.round(w * .03) : 10;
+    var side = wide ? Math.min(218, Math.floor(w * (small ? .24 : .22))) : 0;
+    var cols = fl ? (wide && w > 1040 ? 14 : 7) : 5;
+    var lines = fl && cols === 7 ? 2 : 1;
+    var maxW = ((w - edge * 2 - space) / (wide ? 2 : 1) - gutter - gap * 4) / 5;
+    var rackGap = fl || small ? 12 : Math.min(100, app.clientWidth * .04);
+    var rackW = (w - edge * 2 - 2 * side - gap * (cols - 1) - (wide ? 2 * rackGap : 0)) / cols;
+    var cw, ow, fw, tray;
+    for (cw = Math.min(138, Math.floor(maxW)); cw > 0; cw--) {
+      ow = wide ? cw : Math.round(cw * .79);
+      fw = Math.min(Math.floor(rackW), Math.round(cw * 1.12), fl ? (small ? 36 : 72) : 140);
+      var cardsH = fw * 1.36 * lines + gap * (lines - 1);
+      tray = wide ? Math.max(small ? 70 : 102, cardsH) + (small ? 18 : 48) : cardsH + (h < 650 ? 95 : 112);
+      if (head + (3 * cw * 1.36 + 2 * gap) + (wide ? 0 : 3 * ow * 1.36 + 2 * gap) +
+          tray + (wide ? small ? 12 : 48 : 32) <= h) break;
     }
-    if (!land) {            // a tall screen has room for a bigger opponent board
-      var spare = H - (bar + 3 * cw * 1.4 + 4 * gap + (fl ? 2 * fw * 1.4 + gap : fw * 1.4) + 80 + 20);
-      ow = Math.max(ow, Math.min(cw, Math.floor(spare / 4.2)));
-    }
-    var rs = document.documentElement.style;
-    rs.setProperty('--cw', cw + 'px'); rs.setProperty('--ow', ow + 'px'); rs.setProperty('--fw', fw + 'px');
-    rs.setProperty('--gap', gap + 'px'); rs.setProperty('--gut', gut + 'px');
-    document.body.classList.toggle('land', land);
+    var dims = { cw: cw, ow: ow, fw: fw, gap: gap, gut: gutter, space: space, head: head, side: side, tray: tray };
+    Object.keys(dims).forEach(function (key) { app.style.setProperty('--' + key, dims[key] + 'px'); });
+    app.style.setProperty('--cols', cols);
+    app.classList.toggle('wide', wide);
+    app.classList.toggle('small', small);
     return fl;
   }
-
   function render() {
-    var st = S.st, fl = layout();
-    $('bar').innerHTML = barHTML();
-    $('opp').innerHTML = boardHTML(1);
-    $('opp').className = 'board opp' + (st.over && st.result.foul[1] ? ' fouled' : '');
-    $('me').innerHTML = boardHTML(0);
-    $('me').className = 'board me' + (st.over && st.result.foul[0] ? ' fouled' : '');
+    var st = S.st, fl = layout(), k = S.stats[S.level];
+    var me = preview(0), opp = preview(1);
+    document.body.classList.toggle('four', !!S.four);
+    $('score').innerHTML = '<span>' + k.h + (k.h === 1 ? ' hand' : ' hands') + '</span>' +
+      '<b class="' + (k.p > 0 ? 'pos' : k.p < 0 ? 'neg' : '') + '">' + signed(k.p) + ' pts</b>';
+    $('opp').innerHTML = boardHTML(1, opp);
+    $('me').innerHTML = boardHTML(0, me);
+    $('prompt').innerHTML = promptHTML(me);
     $('hand').innerHTML = handHTML();
     $('hand').className = fl ? 'fl' : '';
+    $('undo').disabled = !pend.length;
+    $('hint').disabled = !myTurn() || suggesting || !!pend.length;
+    $('actions').classList.toggle('done', st.over);
     var act = $('act');
-    if (st.over) { act.textContent = 'Next hand'; act.disabled = false; }
-    else if (!myTurn()) { act.textContent = 'Wait'; act.disabled = true; }
-    else {
-      var left = need() - pend.length;
-      act.textContent = left > 0 ? 'Place ' + left + ' more' : 'Confirm';
-      act.disabled = left > 0;
-    }
+    act.disabled = !st.over && (!myTurn() || pend.length !== need());
+    act.classList.toggle('warn', !!me.foul && !st.over && !act.disabled);
+    act.textContent = st.over ? 'Next hand →' : !myTurn() ? 'Waiting…' : act.disabled ?
+      'Place ' + (need() - pend.length) + (pend.length ? ' more' : ' cards') : me.foul ? 'Confirm foul' : 'Confirm';
     fresh = {};
   }
 
-  // ------------------------------------------------------------ menu
   function sheetHTML() {
+    var level = S.nextLevel || S.level;
     var seg = LEVELS.map(function (l) {
       var k = S.stats[l];
-      return '<button type="button" data-level="' + l + '" class="' + (l === S.level ? 'on' : '') + '">' + LNAME[l] +
-        '<small>' + (k.h ? signed(k.p) + ' in ' + k.h : 'not played') + '</small></button>';
+      return '<button type="button" data-level="' + l + '" aria-pressed="' + (l === level) + '">' + LNAME[l] +
+        '<small>' + (k.h ? signed(k.p) + ' in ' + k.h : 'No hands') + '</small></button>';
     }).join('');
-    var k = S.stats[S.level];
-    var stats = k.h ? ' So far: ' + (k.p / k.h).toFixed(1).replace('-', '\u2212') + ' points a hand, fouled ' +
-      Math.round(100 * k.f / k.h) + '%, reached Fantasyland ' + k.fl + (k.fl === 1 ? ' time.' : ' times.') : '';
+    var k = S.stats[level];
+    var stats = k.h ? '<p class="note">' + (k.p / k.h).toFixed(1) + ' pts per hand · ' +
+      Math.round(100 * k.f / k.h) + '% fouls · ' + k.fl + ' trips to Fantasyland</p>' : '';
     return '<div class="panel">' +
-      '<section><h2>Opponent</h2><div class="seg">' + seg + '</div>' +
-      '<p class="note">' + LDESC[S.level] + stats + ' It never sees your discards or the cards still to come.</p></section>' +
-      '<div class="btnrow"><button type="button" class="danger" id="reset">' + (resetArmed ? 'Tap again to erase' : 'Reset scores') + '</button>' +
-      '<button type="button" class="primary" id="close">Back to the game</button></div>' +
-      '<section class="rules"><h2>Rules</h2>' +
-      '<p>Build three rows: 3 cards on top, 5 in the middle, 5 at the bottom. You start with 5 cards, then four times get 3, place 2 and discard 1.</p>' +
-      '<p>The bottom must be at least as strong as the middle, and the middle at least as strong as the top. Otherwise the hand is fouled: it loses every row and earns nothing.</p>' +
-      '<p>Each row won is 1 point; winning all three adds 3 more. Royalties come on top:</p>' +
+      '<div class="heading"><h2>Game menu</h2><button id="close" aria-label="Close">×</button></div>' +
+      '<section><h3>Opponent</h3><div class="seg">' + seg + '</div>' +
+      (S.nextLevel ? '<p class="gold">' + LNAME[level] + ' starts next hand.</p>' : '') +
+      '<p class="note">' + LDESC[level] + '</p>' + stats + '</section>' +
+      '<label>Four-color deck<input type="checkbox" id="four"' + (S.four ? ' checked' : '') + '></label>' +
+      '<label>Skip computer pause<input type="checkbox" id="fast"' + (S.fast ? ' checked' : '') + '></label>' +
+      '<p class="note" id="offlineNote">' + offlineNote() + '</p>' +
+      '<details class="rules"><summary>How to play &amp; scoring</summary>' +
+      '<p>Tap a card, then a row. Tap a highlighted card on the board to take it back. Hint suggests a full move from a fresh deal using only visible cards. Undo cancels the suggestion.</p>' +
+      '<p>Build three rows with 3 cards on top, 5 in the middle, 5 at the bottom. You start with 5 cards, then four times get 3, place 2 and discard 1.</p>' +
+      '<p>The bottom must be at least as strong as the middle, and the middle at least as strong as the top. Otherwise the hand is fouled. It loses every row and earns nothing.</p>' +
+      '<p>Each row won is 1 point. Winning all three adds 3 more. Royalties are added to the score.</p>' +
       '<table><tr><th>Hand</th><th>Bottom</th><th>Middle</th></tr>' +
       '<tr><td>Three of a kind</td><td>\u2013</td><td>2</td></tr><tr><td>Straight</td><td>2</td><td>4</td></tr>' +
       '<tr><td>Flush</td><td>4</td><td>8</td></tr><tr><td>Full house</td><td>6</td><td>12</td></tr>' +
       '<tr><td>Four of a kind</td><td>10</td><td>20</td></tr><tr><td>Straight flush</td><td>15</td><td>30</td></tr>' +
       '<tr><td>Royal flush</td><td>25</td><td>50</td></tr></table>' +
-      '<p>Top row: a pair of sixes is 1, sevens 2, and so on up to aces 9. Three of a kind is 10 for twos up to 22 for aces.</p>' +
-      '<p>Fantasyland: finish with queens or better on top without fouling and you get all 14 cards of the next hand at once. You stay there with three of a kind on top or four of a kind or better at the bottom.</p></section>' +
+      '<p>On top, a pair of sixes is 1, sevens 2, and so on up to aces 9. Three of a kind is 10 for twos up to 22 for aces.</p>' +
+      '<p>To reach Fantasyland, finish with queens or better on top without fouling to get all 14 cards of the next hand at once. You stay there with three of a kind on top or four of a kind or better at the bottom.</p></details>' +
+      '<button class="danger" id="reset">' + (resetArmed ? 'Tap again to erase all scores' : 'Reset scores') + '</button>' +
       '<div class="ver">Pineapple ' + VERSION + '</div></div>';
   }
-  function openSheet() { resetArmed = false; $('sheet').innerHTML = sheetHTML(); $('sheet').hidden = false; }
-  function closeSheet() { $('sheet').hidden = true; render(); }
-
-  // ------------------------------------------------------------ input
+  function breakdownHTML() {
+    var r = S.st.result;
+    var hands = S.st.players.map(function (pl) {
+      return OFC.boardInfo(pl.board).v.map(function (v) { return OFC.handName(v, true); });
+    });
+    var lines = ROWS.map(function (row, i) {
+      return '<tr><th>' + row + '</th><td>' + hands[0][i] + '</td><td>' + hands[1][i] +
+        '</td><td>' + signed(r.rows[i]) + '</td></tr>';
+    }).join('');
+    return '<div class="panel rules"><div class="heading"><h2>Score breakdown</h2><button id="close" aria-label="Close">×</button></div>' +
+      '<table><tr><th>Row</th><th>You</th><th>Computer</th><th>Pts</th></tr>' + lines +
+      '<tr><th>Scoop</th><td colspan="3">' + signed(r.scoop) + '</td></tr>' +
+      '<tr><th>Royalties</th><td>' + r.roy[0] + '</td><td>' + r.roy[1] + '</td><td>' + signed(r.roy[0] - r.roy[1]) + '</td></tr>' +
+      '<tr class="gold"><th>Total</th><td colspan="3">' + signed(r.total) + '</td></tr></table>' +
+      [0, 1].map(function (p) {
+        return r.foul[p] ? '<p>' + (p ? 'Computer' : 'You') + ' fouled. ' + preview(p).foul + '.</p>' : '';
+      }).join('') + '</div>';
+  }
+  function openSheet(details) {
+    resetArmed = false;
+    $('sheet').innerHTML = details ? breakdownHTML() : sheetHTML();
+    $('sheet').showModal();
+  }
   $('app').addEventListener('click', function (e) {
     var t = e.target;
-    if (t.closest('#menu')) { openSheet(); return; }
+    if (t.closest('#menu,#mode,#offline,#details')) { openSheet(!!t.closest('#details')); return; }
     if (t.closest('#act')) { if (S.st.over) startHand(); else confirmMove(); return; }
+    if (t.closest('#undo')) return undo();
+    if (t.closest('#hint')) return hint();
     var h = t.closest('[data-hand]');
-    if (h) { if (myTurn() && pend.length < need()) { sel = +h.getAttribute('data-hand'); render(); } return; }
+    if (h) {
+      if (myTurn() && !suggesting && pend.length < need()) { sel = +h.dataset.hand; save(); render(); }
+      return;
+    }
     var pd = t.closest('[data-pend]');
-    if (pd) { unplace(+pd.getAttribute('data-pend')); return; }
-    var row = t.closest('#me .row');
-    if (row) place(+row.getAttribute('data-row'));
+    if (pd) { unplace(+pd.dataset.pend); return; }
+    var row = t.closest('#me .row.open');
+    if (row && !t.closest('.info')) place(+row.dataset.row);
+  });
+  $('sheet').addEventListener('change', function (e) {
+    if (e.target.matches('#four,#fast')) {
+      S[e.target.id] = e.target.checked;
+      save(); render();
+    }
   });
   $('sheet').addEventListener('click', function (e) {
     var t = e.target, lv = t.closest('[data-level]');
-    if (lv) { S.level = lv.getAttribute('data-level'); resetArmed = false; save(); $('sheet').innerHTML = sheetHTML(); return; }
+    if (lv) {
+      var choice = lv.dataset.level;
+      // Once either player has committed, keep this hand and its score with the same opponent.
+      if (myTurn() && !S.st.players.some(function (pl) { return OFC.placedCount(pl); })) S.level = choice;
+      S.nextLevel = choice === S.level ? null : choice;
+      resetArmed = false; save(); render(); $('sheet').innerHTML = sheetHTML(); return;
+    }
     if (t.closest('#reset')) {
-      if (!resetArmed) { resetArmed = true; $('sheet').innerHTML = sheetHTML(); return; }
-      resetArmed = false; S.stats = blankStats(); S.nextFL = [false, false]; save();
+      if (!resetArmed) { resetArmed = true; t.textContent = 'Tap again to erase all scores'; return; }
+      resetArmed = false; S.stats = blankStats(); save(); render();
       $('sheet').innerHTML = sheetHTML(); return;
     }
-    if (t.closest('#close') || t === $('sheet')) closeSheet();
+    if (t.closest('#close') || t === $('sheet')) $('sheet').close();
   });
-  window.addEventListener('resize', function () { if (S.st) render(); });
-  window.addEventListener('orientationchange', function () { setTimeout(function () { if (S.st) render(); }, 200); });
+  window.addEventListener('resize', render);
 
-  // ------------------------------------------------------------ start
-  startWorker();
-  if (S.st && S.st.deck && S.st.players) advance(); else startHand();
-  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && location.search.indexOf('nosw') < 0) {
-    navigator.serviceWorker.register('sw.js').catch(function () { /* offline support just stays off */ });
+  // Show readiness only after the active worker verifies all files for this scope.
+  function offlineNote() {
+    if (!storageOK) return 'Saving is unavailable. Keep this tab open to keep your hand.';
+    if (offline === 'Offline ready') return 'Offline ready. You can reopen this game on this device without a connection.';
+    if (offline === 'Local file') return 'This file works offline. Reopen the same file to resume if your browser allows local storage.';
+    if (offline === 'Checking') return 'Checking the offline copy…';
+    return 'Keep this tab open. Reopen online over HTTPS to set up offline play.';
   }
+  function showOffline() {
+    var ready = storageOK && (offline === 'Offline ready' || offline === 'Local file');
+    var label = storageOK ? offline : 'Not saving';
+    $('offline').classList.toggle('ready', ready);
+    $('offline').title = offlineNote();
+    $('offline').setAttribute('aria-label', label);
+    $('offline').innerHTML = (ready ? icon('cloud') : '') + '<span>' + label + '</span>';
+    if ($('offlineNote')) $('offlineNote').textContent = offlineNote();
+  }
+  function setupOffline() {
+    function unavailable() { offline = 'Tab only'; showOffline(); }
+    if ($('inlineWorker')) { offline = 'Local file'; showOffline(); return; }
+    if (!('serviceWorker' in navigator) || !/^https?:$/.test(location.protocol) || location.search.includes('nosw'))
+      return unavailable();
+    var sw = navigator.serviceWorker, timer;
+    function check() {
+      clearTimeout(timer);
+      timer = setTimeout(unavailable, 10000);
+      if (sw.controller) sw.controller.postMessage('offline-check');
+    }
+    sw.addEventListener('message', function (e) {
+      if (e.source !== sw.controller || typeof e.data.offlineReady !== 'boolean') return;
+      clearTimeout(timer);
+      offline = e.data.offlineReady ? 'Offline ready' : 'Tab only';
+      showOffline();
+    });
+    sw.addEventListener('controllerchange', check);
+    window.addEventListener('pageshow', check);
+    check();
+    sw.register('sw.js').then(check).catch(function () { if (!sw.controller) unavailable(); });
+  }
+
+  startWorker();
+  if (S.st && S.st.deck && S.st.players) advance(S.draft); else startHand();
+  setupOffline();
 })();

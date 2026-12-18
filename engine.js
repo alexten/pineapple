@@ -90,8 +90,18 @@
 
   var RANK_NAMES = ['Twos', 'Threes', 'Fours', 'Fives', 'Sixes', 'Sevens', 'Eights', 'Nines', 'Tens', 'Jacks', 'Queens', 'Kings', 'Aces'];
   var RANK_CH = '23456789TJQKA';
-  function handName(v) {
+  function handName(v, detailed) {
     var cat = v >>> 26;
+    function rank(r) { return RANK_CH[r & 15].replace('T', '10'); }
+    if (detailed) {
+      switch (cat) {
+        case 2: return 'Two pair (' + rank(v >> 8) + ', ' + rank(v >> 4) + ')';
+        case 4: return rank(v) + '-high straight';
+        case 5: return rank(HIBIT[v & 0x1FFF]) + '-high flush';
+        case 6: return 'Full house (' + rank(v >> 4) + ' over ' + rank(v) + ')';
+        case 8: if ((v & 15) !== 12) return rank(v) + '-high straight flush';
+      }
+    }
     switch (cat) {
       case 0: return RANK_CH[HIBIT[v & 0x1FFF]].replace('T', '10') + ' high';
       case 1: return 'Pair of ' + RANK_NAMES[(v >> 13) & 15];
@@ -363,6 +373,48 @@
   }
   var OPP_P = { tbl: TBL_N, oppv: 0.75, flv: 6, stay: false, noise: 0 };
 
+  // Both players have two empty slots. The opponent will see our move before
+  // replying. Average their best response over all equally likely draws.
+  function exactLast(b, n, hand, cand, ob, on, unseen, P) {
+    var replies = new Int16Array(27);
+    var count = enum3(3 - on[0], 5 - on[1], 5 - on[2], replies);
+    var mine = cand.map(function (code) {
+      var board = b.slice();
+      applyCode(board, n[0], n[1], n[2], hand, 3, code);
+      return boardInfo(board);
+    });
+    var sum = new Float64Array(cand.length), worst = new Float64Array(cand.length);
+    for (var i = 0; i < unseen.length - 2; i++) {
+      OH[0] = unseen[i];
+      for (var j = i + 1; j < unseen.length - 1; j++) {
+        OH[1] = unseen[j];
+        for (var k = j + 1; k < unseen.length; k++) {
+          OH[2] = unseen[k];
+          worst.fill(Infinity);
+          for (var r = 0; r < count; r++) {
+            OB.set(ob);
+            applyCode(OB, on[0], on[1], on[2], OH, 3, replies[r]);
+            evalBoard(OB);
+            O_foul = E_foul; O_roy = E_roy; O_vt = E_vt; O_vm = E_vm; O_vb = E_vb;
+            var ticket = !O_foul && O_vt >= QQ_MIN ? P.flv : 0;
+            for (var a = 0; a < mine.length; a++) {
+              var m = mine[a];
+              E_foul = m.foul; E_roy = m.roy[0] + m.roy[1] + m.roy[2];
+              E_vt = m.v[0]; E_vm = m.v[1]; E_vb = m.v[2];
+              worst[a] = Math.min(worst[a], finalVal(true, P) - ticket);
+            }
+          }
+          for (a = 0; a < mine.length; a++) sum[a] += worst[a];
+        }
+      }
+    }
+    var best = 0;
+    for (var x = 1; x < mine.length; x++) {
+      if (sum[x] > sum[best] || (sum[x] === sum[best] && mine[best].foul && !mine[x].foul)) best = x;
+    }
+    return decodeMove(hand, 3, cand[best]);
+  }
+
   function search(view, L) {
     var b = Int8Array.from(view.board), n = new Int8Array(3); recount(b, n);
     var ob = Int8Array.from(view.oppBoard), on = new Int8Array(3); recount(ob, on);
@@ -386,6 +438,8 @@
     var sum = new Float64Array(cand.length), alive = [];
     for (a = 0; a < cand.length; a++) alive.push(a);
     var lastStreet = nc === 3 && n[0] + n[1] + n[2] === 11;
+    if (L.exactLast && lastStreet && useOpp && oppPlaced === 11)
+      return exactLast(b, n, hand, cand, ob, on, unseen, P);
     var rounds = lastStreet ? [[useOpp && oppPlaced < 13 ? L.lastN : 1, 1]] : nc === 5 ? L.rounds5 : L.rounds3;
 
     for (var ri = 0; ri < rounds.length && alive.length > 1; ri++) {
@@ -446,7 +500,7 @@
   var LEVELS = {
     easy: { search: false, kFill: 3, flv: 0, noise: 1.5 },
     normal: { search: true, kFill: 2, kOpp: 2, kPre: 8, pre: 8, lastN: 16, flv: 5, rounds3: [[8, 5], [16, 1]], rounds5: [[6, 3], [12, 1]] },
-    hard: { search: true, deep: true, kFill: 6, kOpp: 3, kPre: 30, pre: 40, lastN: 200, flv: 11, rounds3: [[40, 10], [80, 5], [160, 2], [320, 1]], rounds5: [[30, 12], [60, 5], [120, 2], [240, 1]] }
+    hard: { search: true, deep: true, exactLast: true, kFill: 6, kOpp: 3, kPre: 30, pre: 40, lastN: 200, flv: 11, rounds3: [[40, 10], [80, 5], [160, 2], [320, 1]], rounds5: [[30, 12], [60, 5], [120, 2], [240, 1]] }
   };
 
   // view: { board, hand, discards, oppBoard, oppHidden, inFL } - only what this player may see.
